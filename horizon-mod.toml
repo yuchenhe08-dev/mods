@@ -1,8 +1,0 @@
-id = "myclient"
-name = "MyClient"
-version = "0.1.0"
-description = "基础框架：菜单、配置、信息显示、坐标、自动疾跑"
-authors = ["me"]
-api = "0.2"
-side = "both"
-capabilities = ["registries"]
