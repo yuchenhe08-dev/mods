@@ -10,4 +10,4 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-mixins = []
+mixins = ""
