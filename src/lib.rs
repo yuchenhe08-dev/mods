@@ -1,4 +1,5 @@
 use horizon_mod_api::*;
+use std::sync::{Mutex, MutexGuard};
 
 const HUD: usize = 0;
 const COORDS: usize = 1;
@@ -17,8 +18,9 @@ const MODULES: [&str; ITEMS] = [
 ];
 
 const RANGES: [f64; 4] = [3.0, 4.0, 5.0, 6.0];
-const COOLDOWNS: [u64; 3] = [250, 500, 750];
+const COOLDOWNS: [u64; 3] = [300, 600, 900];
 const LAYERS: usize = 4;
+const FLY_STEP: f64 = 0.09;
 
 struct State {
     on: [bool; ITEMS],
@@ -37,7 +39,7 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     on: [false; ITEMS],
-    sel: 0,
+    sel: 99,
     range: 1,
     cooldown: 1,
     low_hp_first: false,
@@ -65,32 +67,64 @@ fn screen_up(host: &dyn ClientHost) -> bool {
 fn item_pos(i: usize) -> [i32; 2] {
     let col = (i % 2) as i32;
     let row = (i / 2) as i32;
-    [8 + col * 110, 40 + row * 22]
+    [8 + col * 140, 36 + row * 24]
 }
 
 fn label(s: &State, i: usize) -> String {
     let mark = if s.on[i] { "[x]" } else { "[ ]" };
     let mut t = format!("{} {}", mark, MODULES[i]);
     if i == ATTACK {
-        t.push_str(&format!("  距离{:.0}", RANGES[s.range]));
+        t.push_str(&format!("  {:.0}格", RANGES[s.range]));
     }
     if i == HEAL {
-        t.push_str(&format!("  阈值{:.0}", s.heal_threshold));
+        t.push_str(&format!("  血<{:.0}", s.heal_threshold));
     }
     t
 }
 
-// ---------- 扫描 ----------
+fn hit_item(gx: i32, gy: i32) -> Option<usize> {
+    for i in 0..ITEMS {
+        let [ix, iy] = item_pos(i);
+        if gx >= ix && gx < ix + 132 && gy >= iy && gy < iy + 22 {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn toggle_or_adjust(i: Option<usize>) {
+    let mut s = state();
+    match i {
+        Some(idx) => {
+            s.on[idx] = !s.on[idx];
+            s.sel = idx;
+        }
+        None => {
+            if s.sel == ATTACK {
+                s.range = (s.range + 1) % RANGES.len();
+            } else if s.sel == HEAL {
+                s.heal_threshold = if s.heal_threshold >= 19.0 {
+                    6.0
+                } else {
+                    s.heal_threshold + 2.0
+                };
+            }
+        }
+    }
+}
 
 fn scan_layer(host: &dyn ClientHost, me: [f64; 3]) {
-    let (layer, old) = {
+    let layer = {
         let mut s = state();
-        let layer = s.layer;
+        let cur = s.layer;
         s.layer = (s.layer + 1) % LAYERS;
-        (layer, s.block.clone())
+        cur
     };
-    let _ = old;
-    let base = [me[0].floor() as i32, me[1].floor() as i32 - layer as i32, me[2].floor() as i32];
+    let base = [
+        me[0].floor() as i32,
+        me[1].floor() as i32 - layer as i32,
+        me[2].floor() as i32,
+    ];
     let mut found = Vec::new();
     for dx in -6..=6 {
         for dz in -6..=6 {
@@ -119,7 +153,7 @@ fn scan_mobs(host: &dyn ClientHost, me: [f64; 3]) {
         }
         let Some(p) = e.position(host) else { continue };
         let dist = distance(me, p);
-        if dist > 24.0 || mobs.len() >= 100 {
+        if dist > 24.0 || mobs.len() >= 128 {
             continue;
         }
         let hp = host
@@ -150,8 +184,6 @@ fn can_attack(host: &dyn ClientHost, me: [f64; 3], range: f64) -> bool {
         && entity.position(host).is_some_and(|p| distance(me, p) <= range)
 }
 
-// ---------- 自动喝药 ----------
-
 fn auto_heal(host: &dyn ClientHost, threshold: f32) {
     let Some(player) = host.local_player() else { return };
     let Some(living) = player.entity().living() else { return };
@@ -160,30 +192,30 @@ fn auto_heal(host: &dyn ClientHost, threshold: f32) {
         return;
     }
     let now = host.millis();
-    if now.saturating_sub(state().last_heal) < 1200 {
+    if now.saturating_sub(state().last_heal) < 1500 {
         return;
     }
-    // 尝试切换到药水栏并右键；具体 API 名可能需要调整
     if host.select_hotbar_item("minecraft:potion").is_ok() {
         let _ = host.click_mapping("key.use");
         state().last_heal = now;
     }
 }
 
-// ---------- 飞行 ----------
-
 fn fly_tick(host: &dyn ClientHost) {
     if !host.playing() || screen_up(host) {
         return;
     }
-    // 优先鞘翅滑翔，服务端完全合法
+    let Some(me) = host.local_player().and_then(|p| p.entity().position(host)) else {
+        return;
+    };
     if host.on_ground().unwrap_or(true) {
         let _ = host.click_mapping("key.jump");
+        return;
     }
-    let _ = host.start_local_player_gliding();
+    let mut pos = me;
+    pos[1] += FLY_STEP;
+    let _ = host.set_local_player_position(pos);
 }
-
-// ---------- 钩子 ----------
 
 #[no_mangle]
 pub fn client_tick_pre(host: &dyn ClientHost) {
@@ -192,7 +224,13 @@ pub fn client_tick_pre(host: &dyn ClientHost) {
     };
     let (on, range, wait, last, heal_th) = {
         let s = state();
-        (s.on, RANGES[s.range], COOLDOWNS[s.cooldown], s.last_attack, s.heal_threshold)
+        (
+            s.on,
+            RANGES[s.range],
+            COOLDOWNS[s.cooldown],
+            s.last_attack,
+            s.heal_threshold,
+        )
     };
 
     if on[SPRINT] {
@@ -223,40 +261,37 @@ pub fn client_tick_pre(host: &dyn ClientHost) {
 }
 
 #[no_mangle]
-pub fn gui_render_post(host: &dyn ClientHost, ctx: &mut GuiContext) {
+pub fn gui_render_post(_host: &dyn ClientHost, ctx: &mut GuiContext) {
     let snap = state();
-    if !snap.on[HUD] && !snap.on[COORDS] && snap.sel == usize::MAX {
-        return;
-    }
-    // 菜单
     for i in 0..ITEMS {
         let [x, y] = item_pos(i);
         let text = label(&snap, i);
-        ctx.text(x, y, &text, if snap.sel == i { 0xFFFF55 } else { 0xFFFFFF });
+        let color = if snap.sel == i { 0xFFFF55 } else { 0xFFFFFF };
+        ctx.text(x, y, &text, color);
     }
-    drop(snap);
 }
 
 #[no_mangle]
-pub fn click(host: &dyn ClientHost, button: u8, x: i32, y: i32) {
+pub fn click(_host: &dyn ClientHost, button: u8, x: i32, y: i32) {
     if button != 0 {
         return;
     }
-    for i in 0..ITEMS {
-        let [ix, iy] = item_pos(i);
-        if x >= ix && x < ix + 104 && y >= iy && y < iy + 18 {
-            let mut s = state();
-            s.on[i] = !s.on[i];
-            s.sel = i;
-            return;
+    toggle_or_adjust(hit_item(x, y));
+}
+
+#[no_mangle]
+pub fn touch_input(host: &dyn ClientHost, phase: TouchPhase, x: f64, y: f64) {
+    let size = host.window_size();
+    if size[0] <= 0.0 || size[1] <= 0.0 {
+        return;
+    }
+    let gx = (x / size[0] * 560.0) as i32;
+    let gy = (y / size[1] * 340.0) as i32;
+
+    match phase {
+        TouchPhase::Start | TouchPhase::End => {
+            toggle_or_adjust(hit_item(gx, gy));
         }
+        TouchPhase::Move | TouchPhase::Cancel => {}
     }
-    // 右键循环设置
-    let mut s = state();
-    if s.sel == ATTACK {
-        s.range = (s.range + 1) % RANGES.len();
-    } else if s.sel == HEAL {
-        s.heal_threshold = if s.heal_threshold >= 19.0 { 6.0 } else { s.heal_threshold + 2.0 };
-    }
-    let _ = host;
 }
