@@ -1,0 +1,24 @@
+[package]
+name = "myclient"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+horizon-mod-api = { path = "../../../crates/horizon-mod-api" }
+
+[workspace]
+
+[package.metadata.horizon]
+sdk = "2da1c007d805b4090fc10812762944a3d1a59667"
+
+# 4 GiB 的构建机上，单 codegen unit 编 horizon-mod-vocab 会 OOM（rustc 被 SIGKILL）。
+# 只放宽这两个生成量巨大的 crate；产品代码（本包）仍用工具链默认的 codegen-units=1。
+[profile.horizon-wasm.package.horizon-mod-vocab]
+codegen-units = 16
+
+[profile.horizon-wasm.package.horizon-mod-api]
+codegen-units = 16
