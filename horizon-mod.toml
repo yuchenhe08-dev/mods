@@ -1,0 +1,8 @@
+id = "myclient"
+name = "MyClient"
+version = "0.1.0"
+description = "client mod"
+authors = ["you"]
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
