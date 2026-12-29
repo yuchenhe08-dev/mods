@@ -1,19 +1,33 @@
 name: Build Mod
-on: [push, workflow_dispatch]
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 45
+
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
         run: rustup default stable
 
-      - name: Install cargo-horizon-mod
-        run: cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+      - name: Install cargo-binstall
+        run: curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
 
-      - name: Fetch SDK and build
+      - name: Install cargo-horizon-mod
+        run: |
+          cargo binstall --no-confirm --git https://github.com/horizon-rust/horizon cargo-horizon-mod \
+          || cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+
+      - name: Fetch SDK
+        run: cargo horizon-mod check
+
+      - name: Build
         run: cargo horizon-mod build
 
       - name: Upload
