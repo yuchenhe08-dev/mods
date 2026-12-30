@@ -1,8 +1,12 @@
-id = "myclient"
-name = "MyClient"
+id = "chat_translate"
+name = "Chat Translate"
 version = "0.1.0"
-description = "chat translate"
+description = "输入中文并翻译，右上角显示聊天译文"
 authors = ["you"]
 api = "0.2"
 side = "client"
-capabilities = ["registries"]
+
+[native]
+game = "1.21.10"
+horizon = "bade262391477ff2a668e3ae5ea6ee34f3115035"
+mixins = ["0c3c8c3e5a4f1b7a2d9e6f8a1b2c3d4e5f6a7b8c"]
