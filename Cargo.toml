@@ -8,3 +8,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+ureq = { version = "3", default-features = false, features = ["tls"] }
