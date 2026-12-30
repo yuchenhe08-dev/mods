@@ -11,17 +11,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust
-        run: rustup default stable
+      - name: Setup Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
 
-      - name: Install cargo-horizon-mod
-        run: cargo binstall --no-confirm --git https://github.com/horizon-rust/horizon cargo-horizon-mod || cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+      - name: Fetch SDK
+        run: |
+          mkdir -p .horizon
+          git clone --depth 1 https://github.com/horizon-rust/horizon .horizon/sdk
+          cd .horizon/sdk && git checkout bade262391477ff2a668e3ae5ea6ee34f3115035
 
       - name: Build
-        run: cargo horizon-mod build
+        run: cargo build --release
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp target/release/libchat_translate.dylib out/ 2>/dev/null || true
+          cp target/release/libchat_translate.so out/ 2>/dev/null || true
+          cp horizon-mod.toml out/
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: myclient-hmod
-          path: target/horizon-mod/*.hmod
+          name: chat-translate
+          path: out/
